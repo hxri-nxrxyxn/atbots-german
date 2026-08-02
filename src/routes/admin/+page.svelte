@@ -11,6 +11,7 @@
 		enrollStudent,
 		topUp,
 		removeStudent,
+		initSession,
 		TOKEN_LIMIT,
 		LEVELS,
 		LEVEL_LABELS
@@ -23,7 +24,10 @@
 	let enrolledNote = $state('');
 
 	onMount(async () => {
-		if (!master.loggedIn) await goto(resolve('/teacher'), { replaceState: true });
+		await initSession();
+		if (!master.loggedIn) {
+			await goto(resolve('/teacher'), { replaceState: true });
+		}
 	});
 
 	const pctUsed = (s: Student) => Math.round(((TOKEN_LIMIT - s.tokens) / TOKEN_LIMIT) * 100);
@@ -38,18 +42,26 @@
 		await goto(resolve('/dashboard'));
 	}
 
-	function submitEnroll(event: SubmitEvent) {
+	async function submitEnroll(event: SubmitEvent) {
 		event.preventDefault();
 		const name = enrollName.trim();
 		if (!name) return;
-		const { code } = enrollStudent(name, enrollLevel, enrollTokens);
-		enrollName = '';
-		enrollTokens = TOKEN_LIMIT;
-		enrolledNote = `${name} enrolled at ${enrollLevel} — student code ${code}.`;
+		const res = await enrollStudent(name, enrollLevel, enrollTokens);
+		if (res) {
+			enrollName = '';
+			enrollTokens = TOKEN_LIMIT;
+			enrolledNote = `${name} enrolled at ${enrollLevel} — student code ${res.code}.`;
+		}
 	}
 
-	function remove(id: number, name: string) {
-		if (confirm(`Remove ${name} from the roster?`)) removeStudent(id);
+	async function doTopUp(id: number) {
+		await topUp(id);
+	}
+
+	async function remove(id: number, name: string) {
+		if (confirm(`Remove ${name} from the roster?`)) {
+			await removeStudent(id);
+		}
 	}
 </script>
 
@@ -65,7 +77,7 @@
 			>
 		</div>
 		<div class="flex items-center gap-3">
-			<span class="chip bg-blue-pale text-blue-deep">Master mode</span>
+			<span class="chip bg-blue-pale text-blue-deep">Admin</span>
 			<button class="btn-ghost !px-3 !py-1.5 text-xs" onclick={signOut}>Sign out</button>
 		</div>
 	</header>
@@ -73,12 +85,12 @@
 	<div class="grid gap-8 pt-10 lg:grid-cols-5">
 		<Reveal class="lg:col-span-3">
 			<section class="flex h-full flex-col rounded-lg border border-line bg-surface p-6">
-				<p class="font-mono text-[10px] tracking-[0.16em] text-muted uppercase">Roster</p>
+				<p class="font-mono text-[10px] tracking-[0.16em] text-muted uppercase">Students</p>
 				<h2 class="mt-3 font-serif text-3xl font-medium tracking-tight text-ink-strong">
-					Enrolled students
+					Your class
 				</h2>
 				<p class="mt-2 text-sm text-muted">
-					Manage enrollments, tokens and access. Codes are shared with each student.
+					Review your students, top up credits, and open a practice session.
 				</p>
 
 				<div class="mt-6 flex-1">
@@ -95,7 +107,7 @@
 									<div class="w-32">
 										<div class="flex items-center justify-between">
 											<span class="font-mono text-[9px] tracking-[0.12em] text-muted uppercase"
-												>Tokens</span
+												>Credits</span
 											>
 											<span class="font-mono text-xs font-medium text-ink-strong"
 												>{s.tokens.toLocaleString('en-US')}</span
@@ -109,8 +121,8 @@
 										</div>
 									</div>
 									<div class="flex items-center gap-2">
-										<button class="btn-ghost !px-3 !py-1.5 text-xs" onclick={() => topUp(s.id)}>
-											+500
+										<button class="btn-ghost !px-3 !py-1.5 text-xs" onclick={() => doTopUp(s.id)}>
+											Top up
 										</button>
 										<button
 											class="btn-ghost !px-3 !py-1.5 text-xs"
@@ -136,7 +148,7 @@
 								<p class="font-mono text-[10px] tracking-[0.16em] text-muted uppercase">
 									No students yet
 								</p>
-								<p class="mt-1 text-xs text-muted">Enroll your first student on the right.</p>
+								<p class="mt-1 text-xs text-muted">Use the form to enroll your first student.</p>
 							</div>
 						</div>
 					{/if}
@@ -147,11 +159,13 @@
 		<div class="flex flex-col gap-8 lg:col-span-2">
 			<Reveal index={1}>
 				<section class="rounded-lg border border-line bg-surface p-6">
-					<p class="font-mono text-[10px] tracking-[0.16em] text-muted uppercase">Administration</p>
+					<p class="font-mono text-[10px] tracking-[0.16em] text-muted uppercase">Enrollment</p>
 					<h2 class="mt-3 font-serif text-2xl font-medium tracking-tight text-ink-strong">
-						Enroll a student
+						Add a student
 					</h2>
-					<p class="mt-2 text-sm text-muted">Register a new student with their course details.</p>
+					<p class="mt-2 text-sm text-muted">
+						Assign their course level and starting credit balance.
+					</p>
 
 					<form onsubmit={submitEnroll} class="mt-6 space-y-5">
 						<div>
@@ -174,7 +188,7 @@
 								</select>
 							</div>
 							<div>
-								<label class="label" for="tokens">Tokens</label>
+								<label class="label" for="tokens">Credits</label>
 								<input
 									class="field"
 									id="tokens"
@@ -186,7 +200,7 @@
 							</div>
 						</div>
 						<button class="btn-primary w-full" type="submit" disabled={!enrollName.trim()}>
-							Enroll student
+							Add student
 						</button>
 					</form>
 
@@ -195,35 +209,6 @@
 							{enrolledNote}
 						</p>
 					{/if}
-				</section>
-			</Reveal>
-
-			<Reveal index={2}>
-				<section class="flex h-full flex-col rounded-lg border border-line bg-surface p-6">
-					<div class="flex items-center gap-1.5">
-						<span class="h-3 w-3 rounded-full bg-[#e0e0de]"></span>
-						<span class="h-3 w-3 rounded-full bg-[#e0e0de]"></span>
-						<span class="h-3 w-3 rounded-full bg-[#e0e0de]"></span>
-					</div>
-					<p class="mt-6 font-mono text-[10px] tracking-[0.16em] text-muted uppercase">Ad space</p>
-					<h2
-						class="mt-3 font-serif text-2xl font-medium leading-tight tracking-tight text-ink-strong"
-					>
-						Your institute,<br />your message.
-					</h2>
-					<p class="mt-3 text-sm leading-relaxed text-muted">
-						Showcase offers, schedules or news here – visible to every student at login.
-					</p>
-					<div class="mt-auto pt-6">
-						<div
-							class="grid h-24 place-items-center rounded-md border border-dashed border-line bg-bone/60"
-						>
-							<div class="text-center">
-								<p class="font-mono text-[10px] tracking-[0.16em] text-muted uppercase">Ad area</p>
-								<p class="mt-1 text-xs text-muted">Space for your ad</p>
-							</div>
-						</div>
-					</div>
 				</section>
 			</Reveal>
 		</div>

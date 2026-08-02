@@ -88,8 +88,65 @@ Decision (UX review): students log in themselves; teacher = enrollment/managemen
 - `Header.svelte` — dropped sidebar toggle + dead settings button; token locale fixed `de-DE` → `en-US`.
 - Checks + lint pass; `/`, `/teacher`, `/student`, `/admin`, `/dashboard` all HTTP 200.
 
+## Real mic: STT → Go backend → Gemini → TTS — DONE
+
+Replaced the scripted mock with a live speaking loop. Verified end-to-end (SSE stream returns German reply through the app proxy).
+
+- **`server/`** — new Go backend (stdlib `net/http`, Go 1.24, no deps):
+  - `GET /health`, `POST /api/chat` — receives `{ level, messages }`, builds a level-aware German tutor system prompt, calls Gemini `streamGenerateContent?alt=sse`, and proxies the text deltas to the client as SSE (`data: <chunk>` … `data: [DONE]`).
+  - Env config: `GEMINI_API_KEY` (auto-loaded from gitignored `server/.env`), optional `GEMINI_MODEL` (default **`gemini-3.1-flash-lite`** — 2.0/2.5-flash are deprecated for new keys), `PORT` (8080). CORS for the dev origins.
+- **`vite.config.ts`** — `server.proxy['/api'] → http://localhost:8080` so the app talks to the backend without CORS in dev.
+- **`src/lib/talk.svelte.ts`** — rewritten for real speech:
+  - **STT**: `SpeechRecognition`/`webkitSpeechRecognition` (de-DE) — tap mic → listening → final transcript → sends to `/api/chat`.
+  - **Streaming**: reads the SSE body, fills a live AI bubble as deltas arrive.
+  - **TTS**: browser `speechSynthesis` (de-DE) with incremental sentence-buffered reading — starts speaking as soon as a sentence boundary lands, keeps the feel lively.
+  - Multi-turn: full message history + level sent each time; tokens still deducted (`COST_PER_EXCHANGE` 10) only after a real reply; graceful errors for unsupported mic / server down.
+  - Removed scripted pairs + mock `feedbackForLevel` + `finished` auto-end → continuous conversation.
+- **`dashboard/+page.svelte`** — states now `Listening… / AI is answering… / Speaking… / Tap to talk`, ping ring while listening, error line, "Start over" reset row; mock Result panel removed.
+- Checks + lint pass; `/api/chat` verified streaming through the app proxy.
+
+## Client demo polish — DONE
+
+- **Ad card removed** from `/admin` (monetization placeholder dropped for the demo).
+- Copy sweep across all pages for a finished-product tone (no dev-speak, no "AI"/"Master mode"/"demo" hints):
+  - Landing: tagline + entry-card copy tightened; brand eyebrow now "atbots german institute".
+  - `/teacher`: "Staff sign-in", removed the "any username works" demo note, added an atbots staff-account hint.
+  - `/student`: "Enter your student code to continue", friendlier error, footer link → `/teacher` directly.
+  - `/admin`: "Admin" chip, "Your class" roster, "Add a student" enroll card, "Top up" button, "Credits" labels.
+  - `/dashboard`: "Your tutor is answering…", transcript labels now "Tutor" (not "AI"), "Out of credits", "New conversation", "Mic reopens automatically", auto-listen toggle kept.
+- **Terminology unified**: user-facing "Tokens" → **"Credits"** (header pill, roster, enroll form, dashboard). Internal vars unchanged.
+- Header status pill now "online". Checks + lint pass; routes render HTTP 200.
+
+## SQLite Persistence in Go Backend — DONE
+
+Moved student roster, credit balances, student codes, and enrollments from in-memory mock data to a real embedded SQLite database (`modernc.org/sqlite`, pure Go, CGO-free).
+
+- **`server/db.go`** — SQLite database engine:
+  - Table `students` (`id`, `name`, `code` UNIQUE, `tokens`, `level`, `created_at`).
+  - WAL mode enabled for high concurrency.
+  - Auto-seeds default roster on first startup: Anna Keller (2847), Lukas Meyer (6190), Emil Schneider (1034), Mia Hoffmann (7752).
+  - Auto-generates unique 4-digit codes for new enrollments.
+- **`server/main.go`** — REST API endpoints connected to SQLite:
+  - `GET /api/students` — list all students from DB.
+  - `POST /api/students/enroll` — enroll student into DB.
+  - `POST /api/students/verify-code` — verify student code at login.
+  - `POST /api/students/{id}/topup` — add 500 credits to student in DB.
+  - `DELETE /api/students/{id}` — remove student from DB.
+  - `POST /api/auth/teacher` — staff authentication.
+  - `POST /api/chat` — enforces credit check in SQLite before streaming, and automatically deducts 10 credits upon successful Gemini reply delivery.
+- **`src/lib/app.svelte.ts`** — connected to REST API:
+  - Async REST calls for `fetchStudents()`, `enrollStudent()`, `topUp()`, `removeStudent()`, `loginStudentByCode()`.
+  - Added `localStorage` session persistence (`atbots_student_id`, `atbots_master_username`) so page refreshes retain student & staff logins.
+- **`src/lib/talk.svelte.ts`** — automatically syncs token/credit deductions from SQLite upon completing each reply.
+- **Web Speech API Stability Fixes**:
+  - Solved Chromium Bug #88010 where `SpeechSynthesisUtterance` instances were garbage collected mid-speech by V8 (kept in `utteranceKeepAlive` set with safety timeouts and `synth.resume()`).
+  - Added `isStreamFinished` state tracking so remaining buffered text is fully spoken without truncation.
+  - Added SpeechRecognition interim text fallback on `onend` so speech is never lost if `isFinal` event is delayed.
+- **Tests & Verification**:
+  - `server/main_test.go` — automated Go test suite covering SQLite initialization, seeding, enrollment, code verification, topup, deduction, and deletion (100% PASS).
+  - `npm run check` and `npm run lint` — 0 errors, 0 warnings.
+
 ## Next
 
 - [ ] Decide desktop packaging (adapter / Tauri / Electron).
-- [ ] Real AI / speech: Web Speech API for actual listening, LLM for replies.
 - [ ] Styling pass / theming (light mode, fonts).

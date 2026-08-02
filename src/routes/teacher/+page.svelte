@@ -3,12 +3,13 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import Reveal from '$lib/components/Reveal.svelte';
-	import { master, loginMaster } from '$lib/app.svelte';
+	import { master, loginMaster, initSession } from '$lib/app.svelte';
 
 	let username = $state('');
 	let password = $state('');
 
 	onMount(async () => {
+		await initSession();
 		if (master.loggedIn) await goto(resolve('/admin'), { replaceState: true });
 	});
 
@@ -19,7 +20,7 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!username.trim()) return;
-		loginMaster(username.trim());
+		await loginMaster(username.trim());
 		await goto(resolve('/admin'));
 	}
 </script>
@@ -55,13 +56,11 @@
 					>atbots german institute</span
 				>
 			</div>
-			<p class="mt-6 font-mono text-[10px] tracking-[0.16em] text-muted uppercase">
-				Teacher sign-in
-			</p>
+			<p class="mt-6 font-mono text-[10px] tracking-[0.16em] text-muted uppercase">Staff sign-in</p>
 			<h1 class="mt-3 font-serif text-3xl font-medium tracking-tight text-ink-strong">
 				Welcome back.
 			</h1>
-			<p class="mt-2 text-sm text-muted">Sign in to manage students and enrollments.</p>
+			<p class="mt-2 text-sm text-muted">Sign in to manage your students and enrollments.</p>
 
 			<form onsubmit={submit} class="mt-7 space-y-5">
 				<div>
@@ -86,7 +85,9 @@
 						placeholder="••••••"
 					/>
 				</div>
-				<p class="rounded-md bg-bone px-4 py-2.5 text-xs text-muted">Demo — any username works.</p>
+				<p class="rounded-md bg-bone px-4 py-2.5 text-xs text-muted">
+					Use your atbots staff account to sign in.
+				</p>
 				<button class="btn-primary w-full" type="submit" disabled={!username.trim()}>Sign in</button
 				>
 			</form>

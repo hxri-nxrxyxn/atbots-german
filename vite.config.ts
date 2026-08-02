@@ -1,4 +1,4 @@
-import adapter from '@sveltejs/adapter-auto';
+import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
@@ -18,5 +18,15 @@ export default defineConfig({
 			// See https://svelte.dev/docs/kit/adapters for more information about adapters.
 			adapter: adapter()
 		})
-	]
+	],
+
+	server: {
+		watch: {
+			ignored: ['**/server/**', '**/data.db*', '**/*.log', '**/.env*']
+		},
+		proxy: {
+			// Forward AI calls to the Go backend during development.
+			'/api': 'http://localhost:8080'
+		}
+	}
 });

@@ -1,5 +1,4 @@
-import { findStudent, session } from './app.svelte';
-import type { Level } from './app.svelte';
+import { findStudent, session, refreshStudent } from './app.svelte';
 
 export const COST_PER_EXCHANGE = 10;
 
@@ -9,194 +8,472 @@ export interface Message {
 }
 
 export const talk = $state({
-	active: false,
+	listening: false,
 	thinking: false,
-	finished: false,
+	speaking: false,
 	exhausted: false,
-	exchange: 0,
+	autoListen: true,
+	error: '',
 	messages: [] as Message[]
 });
 
-interface Pair {
-	user: string;
-	ai: string;
+// Prevent Chrome Garbage Collection of SpeechSynthesisUtterance events
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const utteranceKeepAlive = new Set<SpeechSynthesisUtterance>();
+
+// --- Speech recognition (browser native STT) ---
+
+function createRecognizer() {
+	const W = window as unknown as {
+		SpeechRecognition?: new () => SpeechRecognitionLike;
+		webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+	};
+	const Ctor = W.SpeechRecognition || W.webkitSpeechRecognition;
+	if (!Ctor) return null;
+
+	const rec = new Ctor();
+	rec.lang = 'de-DE';
+	rec.continuous = false;
+	rec.interimResults = true;
+
+	let lastCapturedText = '';
+	let processed = false;
+
+	rec.onresult = (e) => {
+		let finalChunk = '';
+		let interimChunk = '';
+		for (let i = e.resultIndex; i < e.results.length; i++) {
+			const r = e.results[i];
+			if (r.isFinal) {
+				finalChunk += r[0].transcript;
+			} else {
+				interimChunk += r[0].transcript;
+			}
+		}
+
+		if (finalChunk.trim()) {
+			lastCapturedText = finalChunk.trim();
+			processed = true;
+			try {
+				rec.stop();
+			} catch {
+				// ignore
+			}
+			handleUserUtterance(lastCapturedText);
+		} else if (interimChunk.trim()) {
+			lastCapturedText = interimChunk.trim();
+		}
+	};
+
+	rec.onerror = (e) => {
+		talk.listening = false;
+		const type = (e as { error?: string }).error;
+		if (type === 'not-allowed' || type === 'service-not-allowed') {
+			talk.autoListen = false;
+			talk.error = 'Microphone access is blocked. Allow it in your browser and try again.';
+		} else if (type === 'no-speech') {
+			talk.error = '';
+		} else {
+			talk.error = "We didn't catch that. Please try again.";
+		}
+	};
+
+	rec.onend = () => {
+		if (talk.listening) talk.listening = false;
+		if (activeRecognizer === rec) activeRecognizer = null;
+
+		// Fallback: If no isFinal result arrived before speech ended, use latest interim text
+		if (!processed && lastCapturedText.trim()) {
+			processed = true;
+			handleUserUtterance(lastCapturedText.trim());
+		}
+	};
+
+	return rec;
 }
 
-const scripts: Record<Level, Pair[]> = {
-	A1: [
-		{
-			user: 'Hallo! Ich heiße Anna. Wie geht es dir?',
-			ai: 'Hallo Anna! Mir geht es gut, danke. Wie geht es dir?'
-		},
-		{
-			user: 'Mir geht es auch gut. Ich komme aus Deutschland.',
-			ai: 'Aus Deutschland? Welche Stadt magst du am liebsten?'
-		},
-		{
-			user: 'Ich mag Berlin. Was isst du gern?',
-			ai: 'Ich esse gern Pizza und Salat. Und du?'
-		}
-	],
-	A2: [
-		{
-			user: 'Guten Tag! Ich möchte über meine Familie sprechen.',
-			ai: 'Gern! Wie viele Personen sind in deiner Familie?'
-		},
-		{
-			user: 'Wir sind vier Personen: meine Eltern, mein Bruder und ich.',
-			ai: 'Wie alt ist dein Bruder?'
-		},
-		{
-			user: 'Er ist zwölf Jahre alt. Wir spielen oft Fußball.',
-			ai: 'Das klingt schön. Treibt ihr auch andere Sportarten?'
-		}
-	],
-	B1: [
-		{
-			user: 'Ich lese gerade ein Buch über die deutsche Geschichte.',
-			ai: 'Interessant! Worum geht es in dem Buch?'
-		},
-		{
-			user: 'Es geht um die Zeit nach dem Zweiten Weltkrieg und den Wiederaufbau.',
-			ai: 'Wie bewertest du den Wiederaufbau in Deutschland?'
-		},
-		{
-			user: 'Ich finde ihn beeindruckend, aber auch schwierig für viele Familien.',
-			ai: 'Das ist eine gute Beobachtung. Worüber möchtest du weiter sprechen?'
-		}
-	],
-	B2: [
-		{
-			user: 'Ich überlege, beruflich nach Deutschland zu ziehen.',
-			ai: 'Welche Branche interessiert dich denn am meisten?'
-		},
-		{
-			user: 'Ich arbeite im Bereich erneuerbare Energien und Technik.',
-			ai: 'Dort gibt es gerade viele offene Stellen. Hast du dich schon beworben?'
-		},
-		{
-			user: 'Noch nicht, ich möchte zuerst mein Deutsch verbessern.',
-			ai: 'Das ist ein guter Plan. Möchtest du über deinen Lebenslauf sprechen?'
-		}
-	],
-	C1: [
-		{
-			user: 'In meiner Firma diskutieren wir gerade über flexible Arbeitszeiten.',
-			ai: 'Welche Position vertrittst du in dieser Diskussion?'
-		},
-		{
-			user: 'Ich bin dafür, aber die Teamleitung hat Bedenken wegen der Erreichbarkeit.',
-			ai: 'Verstehe ich das richtig, dass es vor allem um Vertrauen und Selbstorganisation geht?'
-		},
-		{
-			user: 'Genau, ich denke, klare Regeln würden viele Sorgen beseitigen.',
-			ai: 'Das klingt nach einem ausgewogenen Kompromiss. Wie sieht der nächste Schritt aus?'
-		}
-	],
-	C2: [
-		{
-			user: 'Mir liegt ein Angebot vor, das die kulturelle Identität unseres Instituts verändern könnte.',
-			ai: 'Könntest du konkretisieren, welche Auswirkungen du befürchtest?'
-		},
-		{
-			user: 'Die Zusammenführung mit einem internationalen Partner würde unsere Lehrphilosophie verwässern.',
-			ai: 'Wenn ich dich richtig verstehe, geht es dir um Autonomie gegenüber wirtschaftlicher Skalierung.'
-		},
-		{
-			user: 'Ganz genau. Ich suche nach einem Mittelweg zwischen Wachstum und Qualität.',
-			ai: 'Dann schlage ich vor, wir skizzieren die nicht verhandelbaren Werte gemeinsam.'
-		}
-	]
-};
+// --- Speech synthesis (browser native TTS), incremental / lively ---
 
-export function tapToTalk() {
+let ttsQueue = '';
+let ttsUtterance: SpeechSynthesisUtterance | null = null;
+let ttsFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let ttsSafetyTimeout: ReturnType<typeof setTimeout> | null = null;
+let isStreamFinished = false;
+
+function getSpeech() {
+	if (typeof window === 'undefined' || typeof window.speechSynthesis === 'undefined') return null;
+	return window.speechSynthesis;
+}
+
+function feedTTS(delta: string) {
+	const synth = getSpeech();
+	if (!synth) return;
+
+	// Chrome bug fix: resume speech if paused
+	if (synth.paused) {
+		try {
+			synth.resume();
+		} catch {
+			// ignore
+		}
+	}
+
+	ttsQueue += delta;
+	if (!ttsUtterance) pumpTTS(synth, false);
+
+	if (ttsFlushTimer) clearTimeout(ttsFlushTimer);
+	ttsFlushTimer = setTimeout(() => {
+		ttsFlushTimer = null;
+		const s = getSpeech();
+		if (s && ttsQueue.trim() && !ttsUtterance) pumpTTS(s, true);
+	}, 400);
+}
+
+function finishReply() {
+	talk.thinking = false;
+	isStreamFinished = true;
+	if (ttsFlushTimer) {
+		clearTimeout(ttsFlushTimer);
+		ttsFlushTimer = null;
+	}
+	const synth = getSpeech();
+	if (synth) pumpTTS(synth, true);
+}
+
+function getGermanVoice(): SpeechSynthesisVoice | null {
+	const synth = getSpeech();
+	if (!synth) return null;
+	const voices = synth.getVoices();
+	if (!voices || !voices.length) return null;
+
+	let voice = voices.find((v) => v.lang === 'de-DE' || v.lang === 'de_DE');
+	if (!voice) {
+		voice = voices.find((v) => v.lang.toLowerCase().startsWith('de'));
+	}
+	if (!voice) {
+		voice = voices.find((v) => /german|deutsch/i.test(v.name));
+	}
+	return voice ?? null;
+}
+
+function pumpTTS(synth: SpeechSynthesis, force: boolean) {
+	if (ttsUtterance) return;
+
+	const forceChunk = force || isStreamFinished;
+	const taken = takeChunk(forceChunk);
+
+	if (!taken) {
+		if (isStreamFinished && !ttsQueue.trim()) {
+			isStreamFinished = false;
+			talk.speaking = false;
+			scheduleAutoListen();
+		} else {
+			talk.speaking = false;
+		}
+		return;
+	}
+
+	ttsQueue = taken.rest;
+
+	const u = new SpeechSynthesisUtterance(taken.chunk);
+	u.lang = 'de-DE';
+	u.rate = 1.0;
+
+	const germanVoice = getGermanVoice();
+	if (germanVoice) {
+		u.voice = germanVoice;
+	}
+
+	// Prevent GC in Chrome
+	utteranceKeepAlive.add(u);
+
+	const cleanup = () => {
+		utteranceKeepAlive.delete(u);
+		if (ttsSafetyTimeout) {
+			clearTimeout(ttsSafetyTimeout);
+			ttsSafetyTimeout = null;
+		}
+		if (ttsUtterance === u) {
+			ttsUtterance = null;
+		}
+	};
+
+	u.onend = () => {
+		cleanup();
+		const s = getSpeech();
+		if (s) {
+			pumpTTS(s, isStreamFinished);
+		} else {
+			talk.speaking = false;
+			scheduleAutoListen();
+		}
+	};
+
+	u.onerror = () => {
+		cleanup();
+		talk.speaking = false;
+		if (isStreamFinished) {
+			isStreamFinished = false;
+			scheduleAutoListen();
+		}
+	};
+
+	// Safety timeout: if Chrome onend fails to fire within duration
+	const timeoutDuration = Math.max(3000, (taken.chunk.length / 10) * 1000 + 3000);
+	ttsSafetyTimeout = setTimeout(() => {
+		cleanup();
+		const s = getSpeech();
+		if (s) {
+			pumpTTS(s, isStreamFinished);
+		}
+	}, timeoutDuration);
+
+	ttsUtterance = u;
+	talk.speaking = true;
+
+	try {
+		if (synth.paused) synth.resume();
+		synth.speak(u);
+	} catch (e) {
+		console.error('synth.speak error:', e);
+		cleanup();
+		talk.speaking = false;
+	}
+}
+
+function takeChunk(force: boolean): { chunk: string; rest: string } | null {
+	const buf = ttsQueue;
+	if (!buf.trim()) return null;
+
+	if (force) {
+		return { chunk: buf.trim(), rest: '' };
+	}
+
+	const sentence = buf.match(/^[\s\S]*?[.!?…](?=\s|$)/);
+	if (sentence && sentence[0].trim()) {
+		return { chunk: sentence[0].trim(), rest: buf.slice(sentence[0].length).replace(/^\s+/, '') };
+	}
+
+	const comma = buf.match(/^[\s\S]*?,(?=\s|$)/);
+	if (comma && comma[0].trim()) {
+		return { chunk: comma[0].trim(), rest: buf.slice(comma[0].length).replace(/^\s+/, '') };
+	}
+
+	const trimmed = buf.trim();
+	const windowStr = trimmed.slice(0, 42);
+	const space = windowStr.lastIndexOf(' ');
+	if (space >= 5) {
+		return { chunk: windowStr.slice(0, space), rest: trimmed.slice(space).replace(/^\s+/, '') };
+	}
+	if (trimmed.length >= 5) {
+		return { chunk: trimmed, rest: '' };
+	}
+	return null;
+}
+
+let activeRecognizer: SpeechRecognitionLike | null = null;
+let autoListenTimer: ReturnType<typeof setTimeout> | null = null;
+
+function stopSTT() {
+	if (activeRecognizer) {
+		try {
+			activeRecognizer.onend = null;
+			activeRecognizer.stop();
+		} catch {
+			// already stopped
+		}
+		activeRecognizer = null;
+	}
+	talk.listening = false;
+}
+
+function stopTTS() {
+	isStreamFinished = false;
+	if (ttsFlushTimer) {
+		clearTimeout(ttsFlushTimer);
+		ttsFlushTimer = null;
+	}
+	if (ttsSafetyTimeout) {
+		clearTimeout(ttsSafetyTimeout);
+		ttsSafetyTimeout = null;
+	}
+	const synth = getSpeech();
+	if (synth) {
+		try {
+			synth.cancel();
+		} catch {
+			// ignore
+		}
+	}
+	utteranceKeepAlive.clear();
+	ttsQueue = '';
+	ttsUtterance = null;
+	talk.speaking = false;
+}
+
+function clearAutoListen() {
+	if (autoListenTimer) {
+		clearTimeout(autoListenTimer);
+		autoListenTimer = null;
+	}
+}
+
+// --- The mic action ---
+
+function startListening() {
+	if (talk.listening || talk.thinking || talk.speaking) return;
+
 	const student = findStudent(session.studentId);
-	if (!student || talk.active || talk.thinking || talk.finished || talk.exhausted) return;
-
+	if (!student) return;
 	if (student.tokens < COST_PER_EXCHANGE) {
 		talk.exhausted = true;
 		return;
 	}
 
-	const pairs = scripts[student.level] ?? scripts.A1;
+	const rec = createRecognizer();
+	if (!rec) {
+		talk.error = "Speech recognition isn't supported in this browser.";
+		return;
+	}
 
-	talk.active = true;
+	talk.error = '';
+	talk.listening = true;
+	activeRecognizer = rec;
+	try {
+		rec.start();
+	} catch {
+		talk.listening = false;
+		activeRecognizer = null;
+		talk.error = "We couldn't start the microphone. Please try again.";
+	}
+}
 
-	setTimeout(() => {
-		const current = findStudent(session.studentId);
-		if (!current) return;
+function scheduleAutoListen() {
+	if (!talk.autoListen || talk.exhausted || talk.error) return;
+	const student = findStudent(session.studentId);
+	if (!student || student.tokens < COST_PER_EXCHANGE) return;
 
-		const pair = pairs[talk.exchange % pairs.length];
+	clearAutoListen();
+	autoListenTimer = setTimeout(() => {
+		autoListenTimer = null;
+		if (!talk.listening && !talk.thinking && !talk.speaking && !talk.error) {
+			startListening();
+		}
+	}, 650);
+}
 
-		talk.messages.push({ role: 'user', text: pair.user });
-		talk.active = false;
-		talk.thinking = true;
+export function tapToTalk() {
+	clearAutoListen();
 
-		setTimeout(() => {
-			const latest = findStudent(session.studentId);
-			if (!latest) return;
+	if (talk.speaking) {
+		stopTTS();
+		startListening();
+		return;
+	}
 
-			talk.messages.push({ role: 'ai', text: pair.ai });
-			talk.thinking = false;
-			talk.exchange += 1;
-			latest.tokens = Math.max(0, latest.tokens - COST_PER_EXCHANGE);
-			if (latest.tokens <= 0) talk.exhausted = true;
-			if (talk.exchange >= pairs.length) {
-				setTimeout(() => {
-					talk.finished = true;
-				}, 900);
+	if (talk.listening) {
+		stopSTT();
+		return;
+	}
+	if (talk.thinking) return;
+
+	startListening();
+}
+
+async function handleUserUtterance(text: string) {
+	talk.listening = false;
+	talk.messages.push({ role: 'user', text });
+
+	const student = findStudent(session.studentId);
+	if (!student) return;
+	if (student.tokens < COST_PER_EXCHANGE) {
+		talk.exhausted = true;
+		return;
+	}
+
+	talk.messages.push({ role: 'ai', text: '' });
+	const aiIdx = talk.messages.length - 1;
+	talk.thinking = true;
+	talk.error = '';
+
+	let aiText = '';
+	try {
+		await streamChat(student.level, (delta) => {
+			aiText += delta;
+			talk.messages[aiIdx].text = aiText;
+			feedTTS(delta);
+		});
+	} catch {
+		if (talk.messages[aiIdx] && talk.messages[aiIdx].text === '') talk.messages.pop();
+		talk.thinking = false;
+		talk.error = "We couldn't reach the service. Please try again in a moment.";
+		return;
+	}
+
+	const latest = await refreshStudent(session.studentId);
+	if (latest && latest.tokens <= 0) {
+		talk.exhausted = true;
+	}
+	finishReply();
+}
+
+async function streamChat(level: string, onDelta: (text: string) => void): Promise<void> {
+	const history = talk.messages.map((m) => ({ role: m.role, text: m.text }));
+
+	const res = await fetch('/api/chat', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ studentId: session.studentId, level, messages: history })
+	});
+	if (!res.ok || !res.body) {
+		throw new Error(`server responded ${res.status}`);
+	}
+
+	const reader = res.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = '';
+
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		buffer += decoder.decode(value, { stream: true });
+
+		const events = buffer.split('\n\n');
+		buffer = events.pop() ?? '';
+		for (const evt of events) {
+			for (const line of evt.split('\n')) {
+				if (!line.startsWith('data:')) continue;
+				const data = line.slice(5).trim();
+				if (!data || data === '[DONE]') continue;
+				onDelta(data);
 			}
-		}, 1400);
-	}, 2000);
+		}
+	}
 }
 
 export function practiceAgain() {
-	talk.messages = [];
-	talk.exchange = 0;
-	talk.active = false;
+	stopTTS();
+	stopSTT();
+	clearAutoListen();
 	talk.thinking = false;
-	talk.finished = false;
+	talk.speaking = false;
+	talk.exhausted = false;
+	talk.error = '';
+	talk.messages = [];
 }
 
-interface Feedback {
-	accuracy: number;
-	words: string;
-	tip: string;
-}
-
-const feedbackByLevel: Record<Level, Feedback> = {
-	A1: {
-		accuracy: 86,
-		words: '42',
-		tip: 'After "weil" the verb moves to the end of the clause.'
-	},
-	A2: {
-		accuracy: 84,
-		words: '58',
-		tip: 'Separable verbs split in the sentence: "ich rufe dich an".'
-	},
-	B1: {
-		accuracy: 82,
-		words: '73',
-		tip: 'Use "obwohl" for contrast — it pushes the verb to the end.'
-	},
-	B2: {
-		accuracy: 80,
-		words: '91',
-		tip: '"Könnte" sounds more polite in requests than "kann".'
-	},
-	C1: {
-		accuracy: 78,
-		words: '112',
-		tip: 'Vary your sentence starts to sound more natural.'
-	},
-	C2: {
-		accuracy: 76,
-		words: '134',
-		tip: 'Consider nominalization to tighten long clauses.'
-	}
-};
-
-export function feedbackForLevel(level: Level) {
-	return feedbackByLevel[level] ?? feedbackByLevel.A1;
+interface SpeechRecognitionLike {
+	lang: string;
+	continuous: boolean;
+	interimResults: boolean;
+	start(): void;
+	stop(): void;
+	onresult:
+		| ((e: {
+				resultIndex: number;
+				results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+		  }) => void)
+		| null;
+	onerror: ((e: unknown) => void) | null;
+	onend: (() => void) | null;
 }

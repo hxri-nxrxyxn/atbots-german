@@ -9,7 +9,7 @@
 
 	let {
 		title = 'atbots',
-		status = 'ready',
+		status = 'online',
 		tokens = null,
 		userName = '',
 		onlogout = null
@@ -48,7 +48,7 @@
 			<span
 				class="inline-flex items-center gap-1.5 rounded-full border border-line bg-bone px-3 py-1 font-mono text-[11px] text-ink"
 			>
-				<span class="text-muted">Tokens</span>
+				<span class="text-muted">Credits</span>
 				{tokens.toLocaleString('en-US')}
 			</span>
 		{/if}

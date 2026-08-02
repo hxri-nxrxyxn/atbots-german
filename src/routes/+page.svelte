@@ -3,11 +3,15 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import Reveal from '$lib/components/Reveal.svelte';
-	import { master, session } from '$lib/app.svelte';
+	import { master, session, findStudent, initSession } from '$lib/app.svelte';
 
 	onMount(async () => {
-		if (master.loggedIn) await goto(resolve('/admin'), { replaceState: true });
-		else if (session.studentId) await goto(resolve('/dashboard'), { replaceState: true });
+		await initSession();
+		if (master.loggedIn) {
+			await goto(resolve('/admin'), { replaceState: true });
+		} else if (session.studentId && findStudent(session.studentId)) {
+			await goto(resolve('/dashboard'), { replaceState: true });
+		}
 	});
 
 	function go(path: '/' | '/teacher' | '/student') {
@@ -23,7 +27,7 @@
 				>ab</span
 			>
 			<span class="font-mono text-[10px] tracking-[0.16em] text-muted uppercase"
-				>german institute</span
+				>atbots german institute</span
 			>
 		</div>
 	</Reveal>
@@ -35,7 +39,7 @@
 			Learn German by speaking it.
 		</h1>
 		<p class="mt-5 max-w-xl text-[15px] leading-relaxed text-muted">
-			Guided speaking practice at your course level, one session at a time.
+			Guided speaking practice matched to your course level.
 		</p>
 	</Reveal>
 
@@ -50,7 +54,7 @@
 					>Manage students</span
 				>
 				<span class="mt-2 text-sm leading-relaxed text-muted"
-					>Enroll students, top up tokens and open sessions.</span
+					>Enroll students, manage credits, and open practice sessions.</span
 				>
 			</button>
 			<button
@@ -62,7 +66,7 @@
 					>Start practicing</span
 				>
 				<span class="mt-2 text-sm leading-relaxed text-white/70"
-					>Enter your code and tap the mic to begin.</span
+					>Enter your student code and start speaking.</span
 				>
 			</button>
 		</div>

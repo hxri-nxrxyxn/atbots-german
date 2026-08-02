@@ -1,30 +1,26 @@
 <script lang="ts">
 	import Reveal from '$lib/components/Reveal.svelte';
 	import { findStudent, session, LEVEL_LABELS } from '$lib/app.svelte';
-	import { talk, tapToTalk, practiceAgain, feedbackForLevel } from '$lib/talk.svelte';
+	import { talk, tapToTalk, practiceAgain } from '$lib/talk.svelte';
 
 	const activeStudent = $derived(findStudent(session.studentId));
 	const firstName = $derived(activeStudent?.name.split(' ')[0] ?? '');
 	const levelLabel = $derived(
 		activeStudent ? `${activeStudent.level} · ${LEVEL_LABELS[activeStudent.level]} course` : ''
 	);
-	const feedback = $derived(
-		activeStudent ? feedbackForLevel(activeStudent.level) : feedbackForLevel('A1')
-	);
 	const statusLabel = $derived(
 		talk.exhausted
-			? 'Tokens exhausted'
-			: talk.finished
-				? 'Session complete'
-				: talk.active
-					? 'Listening…'
-					: talk.thinking
-						? 'AI is answering…'
+			? 'Out of credits'
+			: talk.listening
+				? 'Listening…'
+				: talk.thinking
+					? 'Your tutor is answering…'
+					: talk.speaking
+						? 'Speaking…'
 						: 'Tap to talk'
 	);
-	const showContinue = $derived(
-		talk.messages.length > 0 && !talk.finished && !talk.active && !talk.thinking && !talk.exhausted
-	);
+	const busy = $derived(talk.listening || talk.thinking || talk.speaking);
+	const showContinue = $derived(talk.messages.length > 0 && !busy && !talk.exhausted);
 
 	let transcriptEl = $state<HTMLDivElement | null>(null);
 
@@ -52,7 +48,7 @@
 				Practice German, {firstName}.
 			</h1>
 			<p class="mt-5 max-w-xl text-[15px] leading-relaxed text-muted">
-				Tap the mic to speak. The AI answers at your course level.
+				Tap the microphone and start speaking. Your tutor will answer at your course level.
 			</p>
 		</header>
 	</Reveal>
@@ -64,10 +60,10 @@
 			<button
 				class="relative grid h-48 w-48 max-sm:h-36 max-sm:w-36 place-items-center rounded-full bg-ink-strong text-white transition select-none hover:bg-[#333333] active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-line disabled:text-muted"
 				onclick={tapToTalk}
-				disabled={talk.exhausted || talk.finished}
+				disabled={talk.exhausted || talk.thinking}
 				aria-label={statusLabel}
 			>
-				{#if talk.active}
+				{#if talk.listening}
 					<span
 						class="pointer-events-none absolute inset-0 animate-ping rounded-full bg-ink-strong/25"
 					></span>
@@ -89,16 +85,35 @@
 			<p class="mt-6 font-mono text-[10px] tracking-[0.16em] text-muted uppercase">
 				{statusLabel}
 			</p>
-			{#if showContinue}
+			{#if showContinue && !talk.autoListen}
 				<p class="mt-2 font-mono text-[10px] tracking-[0.16em] text-muted/60 uppercase">
 					Tap to continue
 				</p>
 			{/if}
-			{#if talk.exhausted}
-				<p class="mt-2 text-[13px] text-muted">
-					You're out of tokens — ask your teacher to top up.
+			{#if talk.autoListen}
+				<p class="mt-2 font-mono text-[10px] tracking-[0.16em] text-muted/60 uppercase">
+					Mic reopens automatically
 				</p>
 			{/if}
+			{#if talk.error}
+				<p class="mt-2 max-w-sm text-[13px] text-red-deep">{talk.error}</p>
+			{/if}
+			{#if talk.exhausted}
+				<p class="mt-2 text-[13px] text-muted">
+					You're out of credits — your teacher can top up your account.
+				</p>
+			{/if}
+			<button
+				class="mt-4 inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 font-mono text-[10px] tracking-[0.12em] uppercase transition hover:border-ink/30 hover:text-ink"
+				onclick={() => (talk.autoListen = !talk.autoListen)}
+			>
+				<span
+					class="h-1.5 w-1.5 rounded-full"
+					class:bg-green-deep={talk.autoListen}
+					class:bg-muted={!talk.autoListen}
+				></span>
+				Auto-listen {talk.autoListen ? 'on' : 'off'}
+			</button>
 		</section>
 	</Reveal>
 
@@ -109,7 +124,7 @@
 					{#each talk.messages as m, i (i)}
 						<div class={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
 							<span class="mb-1 font-mono text-[9px] tracking-[0.14em] text-muted uppercase">
-								{m.role === 'user' ? firstName : 'AI'}
+								{m.role === 'user' ? firstName : 'Tutor'}
 							</span>
 							<div
 								class={`max-w-[75%] rounded-md border px-4 py-2.5 text-sm leading-relaxed ${
@@ -125,7 +140,7 @@
 					{#if talk.thinking}
 						<div class="flex flex-col items-start">
 							<span class="mb-1 font-mono text-[9px] tracking-[0.14em] text-muted uppercase">
-								AI
+								Tutor
 							</span>
 							<div
 								class="flex items-center gap-1.5 rounded-md border border-line bg-surface px-4 py-3"
@@ -147,48 +162,16 @@
 		</Reveal>
 	{/if}
 
-	{#if talk.finished}
+	{#if talk.messages.length > 0}
 		<Reveal index={3}>
-			<section class="mt-4 rounded-lg border border-ink-strong bg-surface p-6">
-				<p class="font-mono text-[10px] tracking-[0.16em] text-muted uppercase">Session complete</p>
-				<h2 class="mt-3 font-serif text-3xl font-medium tracking-tight text-ink-strong">
-					Good work, {firstName}.
-				</h2>
-				<p class="mt-2 text-sm text-muted">Here's a quick review of this session.</p>
-
-				<div class="mt-6 grid gap-4 md:grid-cols-3">
-					<div class="rounded-md border border-line bg-bone px-4 py-3">
-						<p class="font-mono text-[9px] tracking-[0.14em] text-muted uppercase">Accuracy</p>
-						<p class="mt-1 font-mono text-2xl font-medium text-ink-strong">{feedback.accuracy}%</p>
-					</div>
-					<div class="rounded-md border border-line bg-bone px-4 py-3">
-						<p class="font-mono text-[9px] tracking-[0.14em] text-muted uppercase">Words spoken</p>
-						<p class="mt-1 font-mono text-2xl font-medium text-ink-strong">{feedback.words}</p>
-					</div>
-					<div class="rounded-md border border-line bg-bone px-4 py-3">
-						<p class="font-mono text-[9px] tracking-[0.14em] text-muted uppercase">Course level</p>
-						<p class="mt-1 font-mono text-2xl font-medium text-ink-strong">
-							{activeStudent?.level}
-						</p>
-					</div>
-				</div>
-
-				<div class="mt-4 rounded-md border border-blue-pale bg-blue-pale px-4 py-3">
-					<p class="font-mono text-[9px] tracking-[0.14em] text-blue-deep uppercase">Coach tip</p>
-					<p class="mt-1 text-sm leading-relaxed text-ink">{feedback.tip}</p>
-				</div>
-
-				<div class="mt-6 flex flex-wrap items-center justify-between gap-3">
-					{#if talk.exhausted}
-						<p class="text-[13px] text-muted">You're out of tokens — ask your teacher to top up.</p>
-					{:else}
-						<p class="text-[13px] text-muted">Each answer costs 10 tokens.</p>
-					{/if}
-					<button class="btn-primary" onclick={practiceAgain} disabled={talk.exhausted}>
-						Practice again
-					</button>
-				</div>
-			</section>
+			<div class="mt-4 flex items-center justify-between">
+				<p class="font-mono text-[10px] tracking-[0.16em] text-muted uppercase">
+					Each answer costs 10 credits
+				</p>
+				<button class="btn-ghost !px-3 !py-1.5 text-xs" onclick={practiceAgain}>
+					New conversation
+				</button>
+			</div>
 		</Reveal>
 	{/if}
 </div>

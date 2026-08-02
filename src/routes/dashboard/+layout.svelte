@@ -3,14 +3,18 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import Header from '$lib/components/Header.svelte';
-	import { findStudent, session, logoutStudent } from '$lib/app.svelte';
+	import { findStudent, session, logoutStudent, initSession } from '$lib/app.svelte';
 
 	let { children } = $props();
 
 	const activeStudent = $derived(findStudent(session.studentId));
 
 	onMount(async () => {
-		if (!session.studentId) await goto(resolve('/student'), { replaceState: true });
+		await initSession();
+		if (!session.studentId || !activeStudent) {
+			logoutStudent();
+			await goto(resolve('/student'), { replaceState: true });
+		}
 	});
 
 	async function logout() {

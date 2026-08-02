@@ -3,14 +3,18 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import Reveal from '$lib/components/Reveal.svelte';
-	import { master, session, loginStudentByCode } from '$lib/app.svelte';
+	import { master, session, findStudent, loginStudentByCode, initSession } from '$lib/app.svelte';
 
 	let code = $state('');
 	let error = $state('');
 
 	onMount(async () => {
-		if (session.studentId) await goto(resolve('/dashboard'), { replaceState: true });
-		else if (master.loggedIn) await goto(resolve('/admin'), { replaceState: true });
+		await initSession();
+		if (session.studentId && findStudent(session.studentId)) {
+			await goto(resolve('/dashboard'), { replaceState: true });
+		} else if (master.loggedIn) {
+			await goto(resolve('/admin'), { replaceState: true });
+		}
 	});
 
 	function back() {
@@ -19,9 +23,9 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		const student = loginStudentByCode(code);
+		const student = await loginStudentByCode(code);
 		if (!student) {
-			error = 'No student found with that code — ask your teacher.';
+			error = "We couldn't find that code. Check it with your teacher and try again.";
 			return;
 		}
 		error = '';
@@ -66,9 +70,7 @@
 			<h1 class="mt-3 font-serif text-3xl font-medium tracking-tight text-ink-strong">
 				Ready to practice?
 			</h1>
-			<p class="mt-2 text-sm text-muted">
-				Enter the student code your teacher gave you to open your dashboard.
-			</p>
+			<p class="mt-2 text-sm text-muted">Enter your student code to continue.</p>
 
 			<form onsubmit={submit} class="mt-7 space-y-5">
 				<div>
@@ -95,9 +97,9 @@
 			<p class="mt-6 border-t border-line pt-4 text-center">
 				<a
 					class="font-mono text-[10px] tracking-[0.14em] text-muted uppercase transition hover:text-ink"
-					href={resolve('/')}
+					href={resolve('/teacher')}
 				>
-					Teacher mode
+					Staff sign-in
 				</a>
 			</p>
 		</section>
